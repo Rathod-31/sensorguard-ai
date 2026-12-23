@@ -1,18 +1,13 @@
-# SensorGuard AI Backend
+# SensorGuard AI backend
 
-This is the FastAPI backend for the SensorGuard AI Dashboard.
+Run from this directory with Python 3.11:
 
-## Setup Instructions
+```bash
+python -m venv .venv
+pip install -r requirements.txt
+uvicorn main:app --reload --port 8000
+```
 
-1. Ensure you have Python installed.
-2. Navigate to this directory in your terminal.
-3. Install the requirements:
-   ```bash
-   pip install -r requirements.txt
-   ```
-4. Run the server:
-   ```bash
-   uvicorn main:app --reload --port 8000
-   ```
-   
-The API will be available at http://localhost:8000.
+Activate the virtual environment before installing dependencies. The model and dataset files are loaded from the sibling `SensorGuardAi/` directory. API docs: http://localhost:8000/docs. Readiness: http://localhost:8000/api/health. The service is a dataset-backed demo, not a live industrial monitoring system.
+
+Tests: install `requirements-test.txt`, then `python -m unittest discover -s tests -v`.

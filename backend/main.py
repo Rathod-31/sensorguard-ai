@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import io
 import random
+import logging
+from typing import Literal
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
@@ -10,15 +12,17 @@ from typing import Any, Optional
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
-from fpdf import FPDF
+from fastapi.responses import StreamingResponse, JSONResponse
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+from reportlab.lib.styles import getSampleStyleSheet
 from pydantic import BaseModel, Field
 
 from models_loader import ModelBundle, load_models, predict_batch, predict_row
 from utils import (
     build_feature_row,
     build_features_batch,
-    estimated_ttf_hours,
     health_score_from,
     maintenance_actions,
     risk_level,
@@ -29,11 +33,9 @@ from utils import (
 
 bundle: ModelBundle | None = None
 _dashboard_cache: tuple[float, dict[str, Any]] | None = None
-_anomaly_pool_cache: tuple[float, pd.DataFrame] | None = None
 
 CACHE_TTL_SEC = 45
 DASHBOARD_SAMPLE = 48
-ANOMALY_SCAN_ROWS = 400
 
 
 class PredictRequest(BaseModel):
@@ -42,27 +44,24 @@ class PredictRequest(BaseModel):
     rotational_speed: float = Field(..., ge=0, le=9000)
     torque: float = Field(..., ge=0, le=80)
     tool_wear: float = Field(..., ge=0, le=300)
-    machine_type: str
+    machine_type: Literal["L", "M", "H"]
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    global bundle, _dashboard_cache, _anomaly_pool_cache
+    global bundle, _dashboard_cache
     try:
         bundle = load_models()
         print("Models loaded successfully.")
-        _build_dashboard()
-        _get_anomaly_pool()
-        print("Dashboard & anomaly caches warmed.")
-    except Exception as exc:
+        _dashboard_cache = (time.time(), _build_dashboard())
+        print("Dashboard cache warmed.")
+    except Exception:
         bundle = None
-        print(f"Error loading models: {exc}")
-    _dashboard_cache = None
-    _anomaly_pool_cache = None
+        logging.exception("Failed to load models or warm dashboard")
+        _dashboard_cache = None
     yield
     bundle = None
     _dashboard_cache = None
-    _anomaly_pool_cache = None
 
 
 app = FastAPI(title="SensorGuard AI API", lifespan=lifespan)
@@ -70,7 +69,7 @@ app = FastAPI(title="SensorGuard AI API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -82,7 +81,8 @@ def _get_bundle() -> ModelBundle:
         try:
             bundle = load_models()
         except Exception as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
+            logging.exception("Model loading failed")
+            raise HTTPException(status_code=503, detail="Model service is not ready") from exc
     return bundle
 
 
@@ -103,7 +103,7 @@ def _run_predict(req: PredictRequest) -> dict:
         result["is_anomaly"],
     )
     risk = risk_level(health, result["failure_probability"], result["is_anomaly"])
-    factors = top_risk_factors(result["model_row"], result["failure_probability"])
+    factors = top_risk_factors(result["model_row"], result["failure_probability"], result["is_anomaly"])
     actions = maintenance_actions(risk, factors)
 
     return {
@@ -116,9 +116,10 @@ def _run_predict(req: PredictRequest) -> dict:
         "cluster_name": result["cluster_name"],
         "risk_factors": factors,
         "recommended_action": actions[0] if actions else "Continue routine monitoring",
-        "estimated_failure_hours": int(
-            round(estimated_ttf_hours(result["failure_probability"], health))
-        ),
+        "is_anomaly": result["is_anomaly"],
+        "estimated_failure_hours": None,
+        "prediction_scope": "snapshot classification, not time-to-failure",
+        "demo_mode": True,
     }
 
 
@@ -209,13 +210,13 @@ def _build_dashboard() -> dict[str, Any]:
         else:
             healthy_count += 1
             
-        if pred["anomaly_score"] < -0.05:
+        if pred["is_anomaly"]:
             anomaly_count += 1
             
         health_score = int(pred["health_score"])
         health_sum += health_score
         
-        factors = top_risk_factors(model_row, float(pred["failure_probability"]))
+        factors = top_risk_factors(model_row, float(pred["failure_probability"]), bool(pred["is_anomaly"]))
         m_id = f"M-{i+1:03d}"
         
         type_rng = random.Random(idx)
@@ -227,6 +228,8 @@ def _build_dashboard() -> dict[str, Any]:
             "health_score": health_score,
             "status": status,
             "top_risk": _top_risk_label(row, factors),
+            "is_anomaly": bool(pred["is_anomaly"]),
+            "anomaly_score": float(pred["anomaly_score"]),
             "air_temperature": float(row["Air temperature [K]"]),
             "process_temperature": float(row["Process temperature [K]"]),
             "rotational_speed": float(row["Rotational speed [rpm]"]),
@@ -236,6 +239,7 @@ def _build_dashboard() -> dict[str, Any]:
         })
         
     return {
+        "demo_mode": True,
         "summary": {
             "total_machines": len(machines),
             "critical_alerts": critical_count,
@@ -248,30 +252,20 @@ def _build_dashboard() -> dict[str, Any]:
     }
 
 
-def _get_anomaly_pool() -> pd.DataFrame:
-    """Pre-scored anomaly candidates (cached, batch-computed once per TTL)."""
-    global _anomaly_pool_cache
-    now = time.time()
-    if _anomaly_pool_cache and now - _anomaly_pool_cache[0] < CACHE_TTL_SEC:
-        return _anomaly_pool_cache[1]
-
-    b = _get_bundle()
-    sample_df = b.raw_df.sample(min(ANOMALY_SCAN_ROWS, len(b.raw_df)), random_state=42)
-    scaler_df, model_df = build_features_batch(sample_df)
-    preds = predict_batch(b, scaler_df, model_df)
-
-    pool = sample_df.copy()
-    pool["anomaly_score"] = preds["anomaly_score"].values
-    pool = pool[pool["anomaly_score"] < -0.4].sort_values("anomaly_score")
-    _anomaly_pool_cache = (now, pool)
-    return pool
+@app.get("/")
+@app.head("/")
+async def root():
+    return {"name": "SensorGuard AI", "mode": "predictive-maintenance demo", "docs": "/docs", "health": "/api/health"}
 
 
 @app.get("/api/health")
 async def health():
     loaded = bundle is not None
     rows = len(bundle.raw_df) if bundle is not None else 0
-    return {"status": "ok" if loaded else "degraded", "models_loaded": loaded, "dataset_rows": rows}
+    return JSONResponse(
+        status_code=200 if loaded else 503,
+        content={"status": "ok" if loaded else "degraded", "models_loaded": loaded, "dataset_rows": rows, "demo_mode": True},
+    )
 
 
 @app.post("/api/predict")
@@ -344,7 +338,8 @@ def _generate_historical_anomalies():
             "sensor": sensor,
             "score": score,
             "severity": sev,
-            "description": desc
+            "description": desc,
+            "demo_mode": True,
         })
         
     # Sort by timestamp descending
@@ -355,7 +350,7 @@ def _generate_historical_anomalies():
 
 @app.get("/api/anomalies")
 async def anomalies(
-    severity: Optional[str] = Query(None),
+    severity: Optional[Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]] = Query(None),
     limit: int = Query(10, ge=1, le=100),
     machine_id: Optional[str] = None,
 ):
@@ -373,42 +368,37 @@ async def anomalies(
     return results[:limit]
 
 
-@app.get("/api/report")
+@app.get("/api/report", responses={200: {"content": {"application/pdf": {}}, "description": "Full demo fleet PDF"}}, response_class=StreamingResponse)
 async def get_report():
     dash_data = await dashboard()
     summary = dash_data["summary"]
     machines = dash_data["machines"]
 
-    pdf = FPDF()
-    pdf.add_page()
-    pdf.set_auto_page_break(auto=True, margin=15)
-    pdf.set_font("Helvetica", "B", 16)
-    pdf.cell(0, 10, "SensorGuard AI - Dashboard Report", ln=True, align="C")
-    pdf.ln(8)
-
-    pdf.set_font("Helvetica", "", 12)
-    for key, val in summary.items():
-        label = key.replace("_", " ").title()
-        pdf.cell(0, 8, f"{label}: {val}", ln=True)
-
-    pdf.ln(6)
-    pdf.set_font("Helvetica", "B", 13)
-    pdf.cell(0, 8, "Machine Details", ln=True)
-    pdf.set_font("Helvetica", "", 11)
-
-    pdf.cell(35, 8, "ID", border=1)
-    pdf.cell(25, 8, "Type", border=1)
-    pdf.cell(30, 8, "Health", border=1)
-    pdf.cell(30, 8, "Status", border=1)
-    pdf.cell(50, 8, "Top Risk", border=1, ln=True)
-
-    for m in machines[:20]:
-        pdf.cell(35, 8, m["id"], border=1)
-        pdf.cell(25, 8, m["type"], border=1)
-        pdf.cell(30, 8, str(m["health_score"]), border=1)
-        pdf.cell(30, 8, m["status"], border=1)
-        pdf.cell(50, 8, m["top_risk"][:30], border=1, ln=True)
-
-    pdf_bytes = io.BytesIO(pdf.output(dest="S").encode())
-    headers = {"Content-Disposition": 'attachment; filename="report.pdf"'}
-    return StreamingResponse(pdf_bytes, media_type="application/pdf", headers=headers)
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=A4, rightMargin=32, leftMargin=32, topMargin=36, bottomMargin=36)
+    styles = getSampleStyleSheet()
+    story = [Paragraph("SensorGuard AI - Demo Fleet Report", styles["Title"]),
+             Paragraph("Historical dataset simulation; not live equipment or a validated maintenance forecast.", styles["BodyText"]), Spacer(1, 12)]
+    for key, value in summary.items():
+        label = "Fleet Anomalies" if key == "anomalies_today" else key.replace("_", " ").title()
+        story.append(Paragraph(f"{label}: {value}", styles["BodyText"]))
+    story.append(Spacer(1, 12))
+    rows = [["ID", "Type", "Health", "Status", "Top risk"]]
+    for machine in machines:
+        rows.append([machine["id"], Paragraph(machine["type"], styles["BodyText"]),
+                     str(machine["health_score"]), machine["status"],
+                     Paragraph(machine["top_risk"], styles["BodyText"])])
+    table = Table(rows, colWidths=[53, 108, 52, 72, 230], repeatRows=1)
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#183247")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("GRID", (0, 0), (-1, -1), 0.35, colors.lightgrey),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f1f5f9")]),
+    ]))
+    story.append(table)
+    doc.build(story)
+    buffer.seek(0)
+    headers = {"Content-Disposition": 'attachment; filename="sensorguard_demo_fleet.pdf"'}
+    return StreamingResponse(buffer, media_type="application/pdf", headers=headers)

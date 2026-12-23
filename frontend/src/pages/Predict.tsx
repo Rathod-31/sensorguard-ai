@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { api, type PredictionRequest, type PredictionResponse } from '../lib/api';
 import {
@@ -40,7 +40,7 @@ const PRESETS: Record<PresetKey, {
     data: { air_temperature: 300, process_temperature: 310, rotational_speed: 1500, torque: 50, tool_wear: 240, machine_type: 'L' },
   },
   safe: {
-    label: 'Optimal Safety',
+    label: 'Normal Operating Sample',
     desc: 'Ideal operating conditions — all sensors within safe range.',
     cause: 'This represents what normal, well-maintained machine operation looks like.',
     colorCls: 'bg-success/10 hover:bg-success/20 border-success/30 text-success',
@@ -68,21 +68,21 @@ const SLIDERS = [
     name: 'rotational_speed' as keyof PredictionRequest,
     label: 'Spindle Speed (RPM)',
     info: 'Rotation rate. Low speed (<1300 RPM) causes higher tool load.',
-    min: 1000, max: 3000, step: 10,
+    min: 1000, max: 3000, step: 1,
     icon: Activity,
   },
   {
     name: 'torque' as keyof PredictionRequest,
     label: 'Torque Force (Nm)',
     info: 'Rotational strain. High torque (>55 Nm) causes breakage risk.',
-    min: 5, max: 80, step: 0.5,
+    min: 0, max: 80, step: 0.1,
     icon: PenTool,
   },
   {
     name: 'tool_wear' as keyof PredictionRequest,
     label: 'Cumulative Tool Wear (min)',
     info: 'Time the component has spent cutting. Replace tool at >200 min.',
-    min: 0, max: 250, step: 1,
+    min: 0, max: 300, step: 1,
     icon: PenTool,
   },
 ];
@@ -119,6 +119,10 @@ function getSliderFeedback(name: string, value: number): { type: 'ok' | 'warn' |
 
 function getRiskContext(factor: string): { impact: string; action: string } {
   const l = factor.toLowerCase();
+  if (l.includes('within expected variance'))
+    return { impact: 'No configured sensor threshold was flagged.', action: 'Continue routine review; this is a demo, not safety clearance.' };
+  if (l.includes('isolation forest'))
+    return { impact: 'This multivariate sensor profile differs from the learned patterns.', action: 'Review the input values and consult equipment-specific procedures.' };
   if (l.includes('torque'))
     return {
       impact: 'High torque causes excessive bearing wear and can lead to shaft breakage.',
@@ -140,18 +144,13 @@ function getRiskContext(factor: string): { impact: string; action: string } {
       action: 'Adjust spindle speed to the recommended 1300 – 2800 RPM range.',
     };
   return {
-    impact: 'This sensor reading is outside the expected operating envelope.',
+    impact: 'Model or threshold indicator; not a verified fault diagnosis.',
     action: 'Consult a maintenance technician for full inspection.',
   };
 }
 
 function getClusterContext(name: string): string {
-  const l = name.toLowerCase();
-  if (l.includes('critical') || l.includes('high'))
-    return 'Machines with similar sensor patterns historically had a ~10.5% failure rate — 3× higher than the fleet average.';
-  if (l.includes('moderate') || l.includes('warn'))
-    return 'Machines with similar patterns had a ~4% failure rate. Elevated risk; monitoring recommended.';
-  return 'Machines in this cluster operate near nominal parameters with a typical failure rate of ~1.2%.';
+  return `${name} groups similar sensor profiles using K-Means. Cluster IDs do not establish failure rates or safety levels.`;
 }
 
 function getClusterColor(id: number): string {
@@ -161,38 +160,26 @@ function getClusterColor(id: number): string {
 // ─── Component ────────────────────────────────────────────────────────────────
 export default function Predict() {
   const [searchParams] = useSearchParams();
+  return <PredictionForm key={searchParams.toString()} searchParams={searchParams} />;
+}
+
+function PredictionForm({searchParams}: {searchParams: URLSearchParams}) {
   const machineParam = searchParams.get('machine');
-  const typeParam    = (searchParams.get('type') || 'L') as 'L' | 'M' | 'H';
-
-  const [formData, setFormData] = useState<PredictionRequest>({
-    air_temperature:    300.5,
-    process_temperature: 310.2,
-    rotational_speed:   1500,
-    torque:             45.5,
-    tool_wear:          120,
-    machine_type:       typeParam,
-  });
-
-  // Load URL params when coming from dashboard "View Details →"
-  useEffect(() => {
-    const air   = searchParams.get('air');
-    const proc  = searchParams.get('proc');
-    const speed = searchParams.get('speed');
-    const torq  = searchParams.get('torque');
-    const wear  = searchParams.get('wear');
-    if (air || proc || speed || torq || wear) {
-      setFormData((prev) => ({
-        ...prev,
-        ...(air   && { air_temperature:    parseFloat(air) }),
-        ...(proc  && { process_temperature: parseFloat(proc) }),
-        ...(speed && { rotational_speed:   parseFloat(speed) }),
-        ...(torq  && { torque:             parseFloat(torq) }),
-        ...(wear  && { tool_wear:          parseFloat(wear) }),
-        machine_type: typeParam,
-      }));
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const rawType = searchParams.get('type');
+  const typeParam = rawType === 'H' || rawType === 'M' || rawType === 'L' ? rawType : 'L';
+  const getValue = (param: string, fallback: number, min: number, max: number) => {
+    const raw = searchParams.get(param);
+    const value = raw === null || raw.trim() === '' ? NaN : Number(raw);
+    return Number.isFinite(value) && value >= min && value <= max ? value : fallback;
+  };
+  const [formData, setFormData] = useState<PredictionRequest>(() => ({
+    air_temperature: getValue('air', 300.5, 250, 350),
+    process_temperature: getValue('proc', 310.2, 250, 350),
+    rotational_speed: getValue('speed', 1500, 0, 9000),
+    torque: getValue('torque', 45.5, 0, 80),
+    tool_wear: getValue('wear', 120, 0, 300),
+    machine_type: typeParam,
+  }));
 
   const [activePreset, setActivePreset] = useState<PresetKey | null>(null);
   const [loading,      setLoading]      = useState(false);
@@ -203,7 +190,8 @@ export default function Predict() {
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value, type } = e.target;
     setFormData((prev) => ({ ...prev, [name]: type === 'radio' ? value : Number(value) }));
-    if (type !== 'radio') setActivePreset(null); // manual tweak clears preset highlight
+    setActivePreset(null);
+    setResult(null); setError(null);
   };
 
   const handleReset = () => {
@@ -219,7 +207,7 @@ export default function Predict() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true); setError(null);
+    setLoading(true); setError(null); setResult(null);
     try {
       setResult(await api.predict(formData));
     } catch (err) {
@@ -229,6 +217,15 @@ export default function Predict() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const downloadDiagnostic = () => {
+    if (!result) return;
+    const report = JSON.stringify({ ...result, demo_mode: true, machine: machineParam ?? 'custom sample', inputs: formData, limitation: 'Snapshot classification; no validated time-to-failure or safety clearance.' }, null, 2);
+    const url = URL.createObjectURL(new Blob([report], {type: 'application/json'}));
+    const link = document.createElement('a');
+    link.href = url; link.download = 'sensorguard-demo-diagnostic.json';
+    document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
   };
 
   // ── Render ──────────────────────────────────────────────────
@@ -247,7 +244,7 @@ export default function Predict() {
               </h3>
               <p className="text-xs text-gray-300 leading-relaxed">
                 Choose a <strong>scenario preset</strong> OR manually adjust sensor values using the sliders.
-                Click <strong>'Run Failure Diagnostic'</strong> to see if the machine will fail.
+                Click <strong>'Run Failure Diagnostic'</strong> to classify the input snapshot.
                 Try different values to understand how each sensor affects machine health.
               </p>
             </div>
@@ -287,6 +284,7 @@ export default function Predict() {
                 <button
                   key={key}
                   type="button"
+                  disabled={loading}
                   onClick={() => loadPreset(key)}
                   className={clsx(
                     'px-3 py-2 border text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1',
@@ -327,8 +325,9 @@ export default function Predict() {
                   <input
                     type="range"
                     name={field.name}
-                    min={field.min}
-                    max={field.max}
+                    min={Math.min(field.min, val)}
+                    max={Math.max(field.max, val)}
+                    disabled={loading}
                     step={field.step}
                     value={val}
                     onChange={handleChange}
@@ -361,7 +360,7 @@ export default function Predict() {
                         : 'bg-dark-card border-border text-gray-400 hover:border-gray-500'
                     )}
                   >
-                    <input type="radio" name="machine_type" value={t} checked={formData.machine_type === t} onChange={handleChange} className="hidden" />
+                    <input type="radio" disabled={loading} name="machine_type" value={t} checked={formData.machine_type === t} onChange={handleChange} className="hidden" />
                     <span className="font-bold text-xs">{t === 'L' ? 'Low Grade' : t === 'M' ? 'Medium Grade' : 'High Grade'}</span>
                   </label>
                 ))}
@@ -377,7 +376,7 @@ export default function Predict() {
               >
                 {loading ? <Loader2 className="w-6 h-6 animate-spin" /> : 'Run Failure Diagnostic'}
               </button>
-              <button type="button" onClick={handleReset} className="w-full py-1 text-xs text-gray-500 hover:text-white transition-colors flex items-center justify-center gap-1.5">
+              <button type="button" disabled={loading} onClick={handleReset} className="w-full py-1 text-xs text-gray-500 hover:text-white transition-colors flex items-center justify-center gap-1.5">
                 <RefreshCw className="w-3.5 h-3.5" /> Reset parameters
               </button>
               {error && (
@@ -396,7 +395,7 @@ export default function Predict() {
           {!result && !loading && (
             <div className="flex-1 flex flex-col items-center justify-center text-center opacity-60">
               <Bot className="w-24 h-24 mb-6 text-gray-600" />
-              <p className="text-lg font-semibold text-white">Simulation Engine Offline</p>
+              <p className="text-lg font-semibold text-white">Ready for simulation</p>
               <p className="text-sm mt-2 max-w-xs text-gray-500">
                 Select a preset or adjust the sliders, then click <strong>Run Failure Diagnostic</strong>.
               </p>
@@ -451,14 +450,13 @@ export default function Predict() {
                 </span>
                 <p className="text-xs text-gray-300 leading-relaxed">
                   {result.risk_level === 'CRITICAL' && (
-                    <>This machine is in <strong className="text-danger">poor condition</strong>. Our AI predicts a <strong className="text-white">{(result.failure_probability * 100).toFixed(1)}% chance of failure</strong> within the next{' '}
-                    {result.estimated_failure_hours <= 720 ? `~${result.estimated_failure_hours}` : '>72'} operating hours.</>
+                    <>This sample has a <strong className="text-danger">critical model risk label</strong>. The model assigns a <strong className="text-white">{(result.failure_probability * 100).toFixed(1)}% failure score</strong> to this input snapshot.</>
                   )}
                   {result.risk_level === 'WARNING' && (
-                    <>This machine shows <strong className="text-warning">elevated stress levels</strong>. There is a <strong className="text-white">{(result.failure_probability * 100).toFixed(1)}% failure probability</strong>. Preventive action can extend its useful life significantly.</>
+                    <>This sample has a <strong className="text-warning">warning risk label</strong>. The classifier returns a <strong className="text-white">{(result.failure_probability * 100).toFixed(1)}% failure score</strong>. Review the sample indicators.</>
                   )}
                   {result.risk_level === 'HEALTHY' && (
-                    <>This machine is in <strong className="text-success">good condition</strong>. Only a <strong className="text-white">{(result.failure_probability * 100).toFixed(1)}% failure probability</strong> — well within the safe operating threshold. No action needed.</>
+                    <>This sample has a <strong className="text-success">healthy model risk label</strong>. Model failure score: <strong className="text-white">{(result.failure_probability * 100).toFixed(1)}%</strong>. This is low model risk, not a guarantee of safe operation.</>
                   )}
                 </p>
               </div>
@@ -466,7 +464,7 @@ export default function Predict() {
               {/* 3. Failure Probability Bar */}
               <div className="w-full">
                 <div className="flex justify-between text-xs mb-1.5">
-                  <span className="text-gray-400">Model-Predicted Failure Probability</span>
+                  <span className="text-gray-400">Uncalibrated model failure score</span>
                   <span className="text-white font-mono font-bold">{(result.failure_probability * 100).toFixed(1)}%</span>
                 </div>
                 <div className="h-2.5 w-full bg-dark-card rounded-full overflow-hidden border border-border/30">
@@ -486,7 +484,7 @@ export default function Predict() {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <div className={clsx('w-3 h-3 rounded-full shadow-lg flex-shrink-0', getClusterColor(result.cluster_id))} />
-                    <span className="text-xs text-gray-400">Equipment Wear Cluster:</span>
+                    <span className="text-xs text-gray-400">Sensor Pattern Cluster:</span>
                   </div>
                   <span className="text-white font-bold text-sm">{result.cluster_name}</span>
                 </div>
@@ -495,17 +493,9 @@ export default function Predict() {
                 </p>
               </div>
 
-              {/* 5. Remaining Useful Life */}
-              <div className="w-full bg-dark-card/50 px-4 py-3 rounded-lg border border-border flex justify-between items-center text-sm">
-                <span className="text-gray-400">Remaining Useful Life (RUL):</span>
-                <span className={clsx(
-                  'font-bold',
-                  result.estimated_failure_hours > 60 ? 'text-success' :
-                  result.estimated_failure_hours > 20 ? 'text-warning' : 'text-danger animate-pulse'
-                )}>
-                  {result.estimated_failure_hours > 720 ? 'Stable (>72 hrs)' : `~${result.estimated_failure_hours} operating hours`}
-                </span>
-              </div>
+              <p className="w-full text-xs text-gray-400 rounded-lg border border-border p-3">
+                Research demo only. The model classifies a sensor snapshot; it does not estimate remaining useful life or validate a 72-hour forecast. Scores are not calibrated failure probabilities.
+              </p>
 
               {/* 6. Risk Factors with context + action */}
               <div className="w-full space-y-2">
@@ -529,7 +519,7 @@ export default function Predict() {
                 ) : (
                   <div className="flex items-center text-xs text-success bg-success/5 px-3 py-2.5 rounded border border-success/15">
                     <CheckCircle className="w-4 h-4 mr-2.5 flex-shrink-0" />
-                    All sensor readings within expected variance. Machine stability confirmed.
+                    No configured thresholds were flagged. This does not verify machine stability.
                   </div>
                 )}
               </div>
@@ -546,42 +536,39 @@ export default function Predict() {
                   result.risk_level === 'CRITICAL' ? 'text-danger' :
                   result.risk_level === 'WARNING'  ? 'text-warning' : 'text-success'
                 )}>
-                  {result.risk_level === 'CRITICAL' && '🔴 IMMEDIATE ACTIONS REQUIRED'}
-                  {result.risk_level === 'WARNING'  && '🟡 PREVENTIVE MAINTENANCE NEEDED'}
-                  {result.risk_level === 'HEALTHY'  && '🟢 NO ACTION NEEDED'}
+                  {result.risk_level === 'CRITICAL' && '🔴 DEMO: PRIORITY REVIEW'}
+                  {result.risk_level === 'WARNING'  && '🟡 DEMO: REVIEW RECOMMENDED'}
+                  {result.risk_level === 'HEALTHY'  && '🟢 DEMO: LOWER MODEL RISK'}
                 </p>
 
                 <ol className="space-y-1.5 text-xs text-gray-300 list-none">
                   {result.risk_level === 'CRITICAL' && [
-                    'Stop the machine within 30 minutes.',
-                    'Notify the maintenance supervisor immediately.',
-                    'Replace worn components before restarting.',
-                    'Log this incident in the maintenance system.',
+                    'Review the high-scoring sensor sample.',
+                    'Consult equipment-specific procedures and a qualified technician before any real action.',
+                    'Save the demo diagnostic for comparison.',
                   ].map((step, i) => <li key={i}>{i + 1}. {step}</li>)}
 
                   {result.risk_level === 'WARNING' && [
-                    'Schedule maintenance within 24 hours.',
-                    'Monitor sensor readings every hour.',
-                    'Prepare replacement parts in advance.',
+                    'Review the flagged values and their trends.',
+                    'Discuss findings with qualified maintenance personnel.',
                   ].map((step, i) => <li key={i}>{i + 1}. {step}</li>)}
 
                   {result.risk_level === 'HEALTHY' && [
-                    'Continue normal operations.',
-                    'Next scheduled check: 48 hours.',
-                    'Machine is operating within all safe limits.',
+                    'Review the sample against the expected operating profile.',
+                    'Follow normal equipment-specific inspection procedures.',
                   ].map((step, i) => <li key={i}>{i + 1}. {step}</li>)}
                 </ol>
 
                 {/* Action buttons */}
                 <div className="flex gap-2 flex-wrap pt-1">
                   {result.risk_level === 'CRITICAL' && (
-                    <button className="flex items-center gap-1.5 px-3 py-2 bg-danger/10 hover:bg-danger/20 border border-danger/30 text-danger text-xs font-semibold rounded-lg transition-colors">
-                      <FileText className="w-3.5 h-3.5" /> Download Incident Report
+                    <button type="button" onClick={downloadDiagnostic} className="flex items-center gap-1.5 px-3 py-2 bg-danger/10 hover:bg-danger/20 border border-danger/30 text-danger text-xs font-semibold rounded-lg transition-colors">
+                      <FileText className="w-3.5 h-3.5" /> Download Diagnostic Report
                     </button>
                   )}
                   {result.risk_level === 'WARNING' && (
-                    <button className="flex items-center gap-1.5 px-3 py-2 bg-warning/10 hover:bg-warning/20 border border-warning/30 text-warning text-xs font-semibold rounded-lg transition-colors">
-                      <FileText className="w-3.5 h-3.5" /> Create Maintenance Ticket
+                    <button type="button" onClick={downloadDiagnostic} className="flex items-center gap-1.5 px-3 py-2 bg-warning/10 hover:bg-warning/20 border border-warning/30 text-warning text-xs font-semibold rounded-lg transition-colors">
+                      <FileText className="w-3.5 h-3.5" /> Download Review Report
                     </button>
                   )}
                   {result.risk_level === 'HEALTHY' && (

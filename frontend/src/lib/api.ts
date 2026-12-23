@@ -38,7 +38,10 @@ export interface PredictionResponse {
   cluster_name: string;
   risk_factors: string[];
   recommended_action: string;
-  estimated_failure_hours: number;
+  estimated_failure_hours: number | null;
+  is_anomaly: boolean;
+  demo_mode: boolean;
+  prediction_scope: string;
 }
 
 export interface DashboardResponse {

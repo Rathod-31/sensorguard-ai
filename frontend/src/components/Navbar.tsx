@@ -41,7 +41,7 @@ export default function Navbar() {
         {/* Center: Status */}
         <div className="hidden md:flex items-center space-x-2 px-3 py-1 rounded-full bg-dark-card border border-border">
           <div className="w-2 h-2 rounded-full bg-success animate-pulse" />
-          <span className="text-xs font-medium text-success tracking-wider">LIVE TELEMETRY</span>
+          <span className="text-xs font-medium text-success tracking-wider">DEMO TELEMETRY</span>
         </div>
 
         {/* Right: Links & Icons */}
