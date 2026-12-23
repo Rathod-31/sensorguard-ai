@@ -4,9 +4,16 @@ import { Download, Search, AlertCircle, Filter, Info, HelpCircle, X } from 'luci
 import clsx from 'clsx';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 
+function SkeletonTable() {
+  return <div className="p-4 space-y-3">
+    {Array.from({ length: 8 }).map((_, i) => <div key={i} className="h-12 bg-border/20 rounded animate-pulse" />)}
+  </div>;
+}
+
 export default function Anomalies() {
   const [logs, setLogs] = useState<AnomalyLog[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [severityFilter, setSeverityFilter] = useState('');
   const [search, setSearch] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
@@ -14,34 +21,36 @@ export default function Anomalies() {
   const [language, setLanguage] = useState<'EN' | 'HI'>('EN');
   const ITEMS_PER_PAGE = 10;
 
-  const fetchLogs = async () => {
+  const [reloadKey, setReloadKey] = useState(0);
+  const fetchLogs = () => {
     setLoading(true);
-    try {
-      const data = await api.getAnomalies(severityFilter || undefined, 100);
-      setLogs(data);
-    } catch (err) {
-      console.error('Failed to fetch anomalies:', err);
-    } finally {
-      setLoading(false);
-    }
+    setError(null);
+    setReloadKey(key => key + 1);
   };
-
   useEffect(() => {
-    fetchLogs();
-    setCurrentPage(1);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [severityFilter]);
+    let cancelled = false;
+    api.getAnomalies(undefined, 100).then(data => {
+      if (!cancelled) setLogs(data);
+    }).catch(err => {
+      if (!cancelled) {
+        setLogs([]);
+        setError(err instanceof Error ? err.message : 'Unable to load demo anomalies');
+      }
+    }).finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [reloadKey]);
+  const severityLogs = useMemo(() => logs.filter(log => !severityFilter || log.severity === severityFilter), [logs, severityFilter]);
 
   // ─── Filtering ───────────────────────────────────────────────
   const filteredLogs = useMemo(
     () =>
-      logs.filter((log) =>
+      severityLogs.filter((log) =>
         search
           ? log.machine_id.toLowerCase().includes(search.toLowerCase()) ||
             log.sensor.toLowerCase().includes(search.toLowerCase())
           : true
       ),
-    [logs, search]
+    [severityLogs, search]
   );
 
   const totalPages = Math.max(1, Math.ceil(filteredLogs.length / ITEMS_PER_PAGE));
@@ -51,25 +60,25 @@ export default function Anomalies() {
 
   // ─── Summary stats (computed from ALL logs, not filtered) ────
   const criticalCount = useMemo(
-    () => logs.filter((l) => l.severity === 'CRITICAL').length,
-    [logs]
+    () => severityLogs.filter((l) => l.severity === 'CRITICAL').length,
+    [severityLogs]
   );
 
   const topSensor = useMemo(() => {
-    if (logs.length === 0) return null;
+    if (severityLogs.length === 0) return null;
     const counts: Record<string, number> = {};
-    logs.forEach((l) => { counts[l.sensor] = (counts[l.sensor] || 0) + 1; });
+    severityLogs.forEach((l) => { counts[l.sensor] = (counts[l.sensor] || 0) + 1; });
     const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]);
     return {
       name: sorted[0][0],
-      pct: Math.round((sorted[0][1] / logs.length) * 100),
+      pct: Math.round((sorted[0][1] / severityLogs.length) * 100),
     };
-  }, [logs]);
+  }, [severityLogs]);
 
   // ─── CSV Export ──────────────────────────────────────────────
   const exportCSV = () => {
     const headers = ['Timestamp', 'Machine ID', 'Sensor Type', 'Anomaly Score', 'Severity', 'Description'];
-    const rows = logs.map(
+    const rows = filteredLogs.map(
       (log) =>
         `"${log.timestamp}","${log.machine_id}","${log.sensor}",${log.score},"${log.severity}","${log.description ?? ''}"`
     );
@@ -80,28 +89,22 @@ export default function Anomalies() {
     link.setAttribute('href', url);
     link.setAttribute(
       'download',
-      `SensorGuard_Anomalies_${new Date().toISOString().split('T')[0]}.csv`
+      `SensorGuard_Demo_Anomalies_${new Date().toISOString().split('T')[0]}.csv`
     );
     link.style.visibility = 'hidden';
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   // ─── Chart data ──────────────────────────────────────────────
   const chartData = useMemo(() => {
     const counts: Record<string, number> = {};
-    logs.forEach((l) => { counts[l.sensor] = (counts[l.sensor] || 0) + 1; });
+    severityLogs.forEach((l) => { counts[l.sensor] = (counts[l.sensor] || 0) + 1; });
     const entries = Object.entries(counts).map(([name, Anomalies]) => ({ name, Anomalies }));
-    return entries.length > 0
-      ? entries
-      : [
-          { name: 'Torque Sensor', Anomalies: 12 },
-          { name: 'Wear Sensor', Anomalies: 8 },
-          { name: 'Temp Sensor', Anomalies: 15 },
-          { name: 'Speed Sensor', Anomalies: 5 },
-        ];
-  }, [logs]);
+    return entries;
+  }, [severityLogs]);
 
   const getSeverityStyle = (sev: string) => {
     switch (sev) {
@@ -116,23 +119,15 @@ export default function Anomalies() {
   const guideContent = {
     EN: {
       title: '📋 Anomaly Log Guide:',
-      body: 'This shows every time a sensor gave an unusual reading. CRITICAL = fix now. HIGH = review within 4 hours. MEDIUM = monitor today. LOW = log for records. Use filters to find specific machines or severity levels. Download CSV for offline analysis.',
+      body: 'This page contains randomly generated example events, not actual IoT readings or Isolation Forest results. Use the filters to explore the simulated severity levels; download the filtered CSV for offline analysis.',
     },
     HI: {
       title: '📋 असामान्य गतिविधि लॉग गाइड:',
-      body: 'यह Anomaly Log पेज सेंसर सिग्नल्स में अप्रत्याशित बदलावों को ट्रैक करता है। CRITICAL = अभी ठीक करें। HIGH = 4 घंटे में समीक्षा करें। MEDIUM = आज निगरानी करें। LOW = रिकॉर्ड के लिए। फ़िल्टर का उपयोग करके विशिष्ट मशीनें खोजें। CSV डाउनलोड करें।',
+      body: 'यह पेज केवल सिमुलेशन के लिए बनाए गए उदाहरण दिखाता है, वास्तविक सेंसर रीडिंग नहीं। फ़िल्टर से मशीन या गंभीरता खोजें और CSV डाउनलोड करें।',
     },
   };
 
   // ─── Skeleton rows ───────────────────────────────────────────
-  const SkeletonTable = () => (
-    <div className="p-4 space-y-3">
-      {Array.from({ length: 8 }).map((_, i) => (
-        <div key={i} className="h-12 bg-border/20 rounded animate-pulse" />
-      ))}
-    </div>
-  );
-
   // ─── Pagination numbers ──────────────────────────────────────
   const pageNumbers = useMemo(() => {
     if (totalPages <= 7) return Array.from({ length: totalPages }, (_, i) => i + 1);
@@ -184,7 +179,7 @@ export default function Anomalies() {
               <Info className="w-5 h-5 text-accent" />
               Sensor Anomaly Volume Breakdown
             </h2>
-            <p className="text-xs text-gray-400">Total detected deviations grouped by machine sensor types</p>
+            <p className="text-xs text-gray-400">Simulated example events grouped by sensor type (not live model detections)</p>
           </div>
         </div>
         <div className="h-[180px] w-full relative z-10">
@@ -210,10 +205,10 @@ export default function Anomalies() {
       </div>
 
       {/* ── Summary sentence ──────────────────────────────── */}
-      {!loading && logs.length > 0 && (
+      {!loading && severityLogs.length > 0 && (
         <div className="glass-card p-4 border-l-4 border-warning bg-warning/5">
           <p className="text-sm font-semibold text-white">
-            ⚠ {logs.length} anomalies detected in the last 7 days.{' '}
+            ⚠ {severityLogs.length} simulated anomaly events in the selected severity view.{' '}
             {criticalCount > 0 && (
               <span className="text-danger">{criticalCount} are critical and need immediate review. </span>
             )}
@@ -225,6 +220,8 @@ export default function Anomalies() {
           </p>
         </div>
       )}
+
+      {error && <div role="alert" className="glass-card p-4 text-warning">Could not load demo events: {error}. <button onClick={fetchLogs} className="underline">Retry</button></div>}
 
       {/* ── Main Table Card ───────────────────────────────── */}
       <div className="glass-card flex flex-col">
@@ -249,7 +246,7 @@ export default function Anomalies() {
               <Filter className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
               <select
                 value={severityFilter}
-                onChange={(e) => { setSeverityFilter(e.target.value); }}
+                onChange={(e) => { setSeverityFilter(e.target.value); setCurrentPage(1); }}
                 className="pl-9 pr-8 py-2 bg-dark-deepest border border-border rounded-lg text-sm focus:outline-none focus:border-accent text-white appearance-none cursor-pointer"
               >
                 <option value="">All Severities</option>
@@ -263,7 +260,7 @@ export default function Anomalies() {
 
           <button
             onClick={exportCSV}
-            disabled={logs.length === 0}
+            disabled={filteredLogs.length === 0 || loading || Boolean(error)}
             className="flex items-center px-4 py-2 bg-white/5 hover:bg-white/10 border border-white/10 text-white text-sm font-medium rounded-lg transition-colors w-full sm:w-auto justify-center disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <Download className="w-4 h-4 mr-2" />

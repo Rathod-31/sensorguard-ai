@@ -15,7 +15,7 @@ export default function Landing() {
         </h1>
         
         <p className="text-xl text-gray-400 mb-10 max-w-2xl mx-auto">
-          AI-powered monitoring with 72-hour advance warning. Prevent costly downtime with our state-of-the-art predictive maintenance models.
+          Explore machine-failure risk with an AI-powered predictive maintenance demo using the AI4I 2020 dataset. No live IoT sensors or validated time-to-failure forecast.
         </p>
         
         <div className="flex flex-col sm:flex-row items-center justify-center space-y-4 sm:space-y-0 sm:space-x-6">
@@ -39,9 +39,9 @@ export default function Landing() {
       {/* Stats Section */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-8 w-full max-w-4xl mx-auto mb-20">
         {[
-          { label: 'Sensors Monitored', value: '10,247+', icon: Activity },
-          { label: 'Prediction Accuracy', value: '94.2%', icon: ShieldCheck },
-          { label: 'Advance Warning', value: '72hr', icon: Zap },
+          { label: 'Dataset records', value: '10,000', icon: Activity },
+          { label: 'Failure classifier', value: 'XGBoost', icon: ShieldCheck },
+          { label: 'Demo fleet', value: '48', icon: Zap },
         ].map((stat, i) => (
           <div key={i} className="glass-card p-6 flex flex-col items-center text-center">
             <div className="w-12 h-12 rounded-full bg-accent/10 flex items-center justify-center mb-4">
@@ -60,9 +60,9 @@ export default function Landing() {
           <div className="hidden md:block absolute top-1/2 left-[15%] right-[15%] h-px bg-gradient-to-r from-transparent via-gray-700 to-transparent -translate-y-1/2 z-0"></div>
           
           {[
-            { step: '1', title: 'Data Collection', desc: 'Real-time telemetry from industrial equipment.', icon: Activity },
+            { step: '1', title: 'Data Collection', desc: 'Historical sensor readings from the AI4I 2020 dataset.', icon: Activity },
             { step: '2', title: 'AI Analysis', desc: 'XGBoost & Isolation Forest process features.', icon: BarChart2 },
-            { step: '3', title: 'Early Warning', desc: 'Actionable alerts before failure occurs.', icon: CheckCircle2 },
+            { step: '3', title: 'Early Warning', desc: 'Illustrative risk classifications and maintenance review suggestions.', icon: CheckCircle2 },
           ].map((item, i) => (
             <div key={i} className="relative z-10 flex flex-col items-center glass-card p-6 border-t border-accent/20">
               <div className="w-10 h-10 rounded-full bg-dark-card border border-accent/40 text-accent flex items-center justify-center font-bold text-lg mb-4 shadow-[0_0_15px_rgba(0,212,255,0.2)]">

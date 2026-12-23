@@ -7,10 +7,10 @@ import numpy as np
 import pandas as pd
 
 CLUSTER_NAMES = {
-    0: "Recovering Machines",
-    1: "Critical Zone",
-    2: "Healthy Fleet",
-    3: "Aging Units",
+    0: "Sensor Pattern 0",
+    1: "Sensor Pattern 1",
+    2: "Sensor Pattern 2",
+    3: "Sensor Pattern 3",
 }
 
 
@@ -107,7 +107,7 @@ def status_from_risk(risk: str) -> str:
     return "HEALTHY"
 
 
-def top_risk_factors(model_row: pd.Series, probability: float) -> list[str]:
+def top_risk_factors(model_row: pd.Series, probability: float, is_anomaly: bool = False) -> list[str]:
     factors: list[str] = []
     if model_row["Torque_Nm"] > 45:
         factors.append("Torque exceeds normal operating range")
@@ -121,6 +121,8 @@ def top_risk_factors(model_row: pd.Series, probability: float) -> list[str]:
         factors.append("Rotational speed spike detected")
     if probability >= 0.6:
         factors.append("XGBoost model indicates elevated failure probability")
+    if is_anomaly:
+        factors.insert(0, "Isolation Forest flagged an unusual sensor profile")
     if not factors:
         factors.append("Sensor profile within expected variance")
     return factors[:4]
@@ -131,19 +133,19 @@ def maintenance_actions(risk: str, factors: list[str]) -> list[str]:
     if risk == "CRITICAL":
         actions.extend(
             [
-                "Reduce load immediately and schedule emergency inspection",
-                "Verify bearing lubrication and cooling systems",
+                "Demo recommendation: prioritize qualified maintenance review",
+                "Review sensor values against equipment-specific procedures",
             ]
         )
     elif risk == "WARNING":
         actions.extend(
             [
-                "Schedule maintenance within 24–48 hours",
+                "Demo recommendation: review sensor trends with maintenance staff",
                 "Increase monitoring frequency on flagged sensors",
             ]
         )
     else:
-        actions.append("Continue routine monitoring — no immediate action required")
+        actions.append("Demo recommendation: continue routine monitoring; not a safety clearance")
 
     for f in factors[:2]:
         if "Tool wear" in f:
@@ -151,14 +153,6 @@ def maintenance_actions(risk: str, factors: list[str]) -> list[str]:
         if "Torque" in f:
             actions.append("Inspect drive train and coupling alignment")
     return list(dict.fromkeys(actions))[:4]
-
-
-def estimated_ttf_hours(probability: float, health: int) -> float:
-    if probability < 0.2 and health > 75:
-        return 168.0
-    if probability < 0.5:
-        return max(24.0, (1 - probability) * 120)
-    return max(6.0, (1 - probability) * 36)
 
 
 ISO_FEATURE_COLS = [

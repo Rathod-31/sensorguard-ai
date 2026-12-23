@@ -14,12 +14,9 @@ from utils import CLUSTER_NAMES, health_score_from, iso_features, risk_level
 @dataclass
 class ModelBundle:
     xgb: object
-    rf: object
     scaler: object
     iso_forest: object
     kmeans: object
-    pca: object
-    pca_df: pd.DataFrame
     raw_df: pd.DataFrame
 
 
@@ -37,7 +34,6 @@ def load_models() -> ModelBundle:
         "best_xgboost.pkl",
         "isolation_forest.pkl",
         "kmeans_clustering.pkl",
-        "pca_model.pkl",
     ]
     missing = [name for name in required if not (models_dir / name).exists()]
     if missing:
@@ -47,17 +43,12 @@ def load_models() -> ModelBundle:
         )
 
     raw_df = pd.read_csv(data_path)
-    pca_df_path = models_dir / "pca_dataframe.pkl"
-    pca_df = pd.DataFrame() # joblib.load(pca_df_path) if pca_df_path.exists() else pd.DataFrame()
 
     return ModelBundle(
         xgb=joblib.load(models_dir / "best_xgboost.pkl"),
-        rf=joblib.load(models_dir / "best_random_forest.pkl"),
         scaler=joblib.load(models_dir / "scaler.pkl"),
         iso_forest=joblib.load(models_dir / "isolation_forest.pkl"),
         kmeans=joblib.load(models_dir / "kmeans_clustering.pkl"),
-        pca=joblib.load(models_dir / "pca_model.pkl"),
-        pca_df=pca_df,
         raw_df=raw_df,
     )
 

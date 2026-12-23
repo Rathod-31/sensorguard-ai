@@ -29,7 +29,7 @@ export default function Dashboard() {
           .catch(() => {
             /* sidebar alerts are optional */
           });
-      } catch (err) {
+      } catch {
         if (cancelled) return;
         setError("Connecting to AI engine... If this takes more than 60 seconds, the server may be waking up from sleep mode. Please wait and retry.");
         setLoading(false);
@@ -54,11 +54,11 @@ export default function Dashboard() {
     const csvContent = [
       headers.join(','),
       ...data.machines.map(m => {
-        let recAction = "Continue routine monitoring — no immediate action required";
+        let recAction = "Demo: lower model risk; continue routine review";
         if (m.status === 'CRITICAL') {
-          recAction = "Reduce load immediately and schedule emergency inspection";
+          recAction = "Demo: prioritize maintenance review";
         } else if (m.status === 'WARNING') {
-          recAction = "Schedule maintenance within 24-48 hours";
+          recAction = "Demo: review sensor trends";
         }
         return `"${m.id}","${m.type}",${m.health_score},"${m.status}","${m.top_risk}","${recAction}"`;
       })
@@ -73,17 +73,18 @@ export default function Dashboard() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   const guideContent = {
     EN: {
       title: "📊 Dashboard Guide:",
-      body: "This shows all 48 factory machines. Red cards = machines that may fail soon. Yellow = needs attention. Green = running fine. Click any card to see detailed sensor data or test new simulation values.",
+      body: "This demo selects up to 48 historical sensor samples. Red = higher model risk, yellow = review, green = lower model risk. Click any card to test its sample values. These scores are not a safety clearance.",
       btnText: "Dismiss"
     },
     HI: {
       title: "📊 डैशबोर्ड गाइड (त्वरित सहायता):",
-      body: "यह फ़ैक्टरी की सभी 48 मशीनों को दिखाता है। लाल कार्ड = वे मशीनें जो जल्द ही खराब हो सकती हैं। पीला = ध्यान देने की आवश्यकता है। हरा = ठीक चल रहा है। विस्तृत सेंसर डेटा देखने या नए सिमुलेशन मानों का परीक्षण करने के लिए किसी भी कार्ड पर क्लिक करें।",
+      body: "यह ऐतिहासिक डेटा पर आधारित सिमुलेशन है, लाइव मशीनों की निगरानी नहीं। लाल = उच्च अनुमानित जोखिम, पीला = समीक्षा, हरा = कम अनुमानित जोखिम। किसी कार्ड पर क्लिक करके सिमुलेशन चलाएँ।",
       btnText: "बंद करें"
     }
   };
@@ -179,7 +180,7 @@ export default function Dashboard() {
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-2xl font-bold text-white tracking-wide">Enterprise Fleet Diagnostics</h1>
-          <p className="text-xs text-gray-400">Monitoring real-time telemetry variables from factory devices</p>
+          <p className="text-xs text-gray-400">Demo fleet built from historical AI4I sensor samples; no live equipment is connected.</p>
         </div>
         <button
           onClick={exportFleetCSV}
@@ -250,21 +251,21 @@ export default function Dashboard() {
           </div>
           <p className="text-xs text-gray-400 mt-2">
             {criticalCount > 0 
-              ? `⚠️ ${criticalCount} machines need immediate attention. Click any red card to investigate.` 
-              : "🟢 All systems running normally. No warnings detected."
+              ? `⚠️ ${criticalCount} demo samples have elevated risk. Click a red card to investigate.` 
+              : "🟢 No critical risk labels in this demo fleet."
             }
           </p>
         </div>
-        <span className="text-[10px] text-gray-500 font-mono">DISTRIBUTION AUDIT VERIFIED</span>
+        <span className="text-[10px] text-gray-500 font-mono">DEMO FLEET DISTRIBUTION</span>
       </div>
 
       {/* Top Metrics Row */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         {[
-          { label: 'Total Machines', value: data.summary.total_machines, icon: Server, color: 'text-accent', tooltip: 'Total active factory hardware systems' },
+          { label: 'Total Machines', value: data.summary.total_machines, icon: Server, color: 'text-accent', tooltip: 'Historical samples in the demonstration fleet' },
           { label: 'Critical Alerts', value: criticalCount, icon: AlertCircle, color: criticalCount > 0 ? 'text-danger animate-pulse' : 'text-gray-400', tooltip: 'Hardware scores indicating critical wear/fail parameters' },
           { label: 'Avg Health Score', value: `${data.summary.avg_health}/100`, icon: ShieldCheck, color: 'text-success', tooltip: 'Mean integrity rating of fleet models' },
-          { label: 'Anomalies Today', value: data.summary.anomalies_today, icon: Zap, color: 'text-warning', tooltip: 'Count of unexpected sensor values flagged' },
+          { label: 'Fleet Anomalies', value: data.summary.anomalies_today, icon: Zap, color: 'text-warning', tooltip: 'Count of unexpected sensor values flagged' },
         ].map((metric, i) => (
           <div key={i} className="glass-card p-4 flex items-center justify-between hover:shadow-[0_0_15px_rgba(0,212,255,0.1)] transition-all group relative cursor-help">
             <div>
@@ -342,15 +343,15 @@ export default function Dashboard() {
 
                 {/* Human readable sentence description */}
                 <p className="text-xs text-gray-400 bg-dark-card/60 p-2.5 rounded-lg border border-border/20 my-2 leading-relaxed min-h-[52px] flex items-center">
-                  {m.status === 'CRITICAL' && "🚨 May fail within ~6 operating hours. Immediate inspection needed."}
-                  {m.status === 'WARNING' && "⚠️ Minor issues detected. Schedule maintenance within 24 hours."}
-                  {m.status === 'HEALTHY' && "🟢 Running normally. Next scheduled check in 48 hours."}
+                  {m.status === 'CRITICAL' && "🚨 Elevated model risk; prioritize review in this demo."}
+                  {m.status === 'WARNING' && "⚠️ Elevated sensor or model risk; review the sample."}
+                  {m.status === 'HEALTHY' && "🟢 Lower model risk; not a real-world safety guarantee."}
                 </p>
 
                 <div className="mt-2 pt-3 border-t border-border/40 flex items-center justify-between">
-                  <span className="text-[10px] text-gray-500">Live Telemetry Linked</span>
+                  <span className="text-[10px] text-gray-500">Historical sample</span>
                   <Link 
-                    to={`/predict?machine=${m.id}&type=${m.machine_type_letter || 'M'}&air=${m.air_temperature || 300.5}&proc=${m.process_temperature || 310.2}&speed=${m.rotational_speed || 1500}&torque=${m.torque || 45.5}&wear=${m.tool_wear || 120}`} 
+                    to={`/predict?machine=${m.id}&type=${m.machine_type_letter || 'M'}&air=${m.air_temperature ?? 300.5}&proc=${m.process_temperature ?? 310.2}&speed=${m.rotational_speed ?? 1500}&torque=${m.torque ?? 45.5}&wear=${m.tool_wear ?? 120}`} 
                     className="text-xs font-semibold text-accent flex items-center hover:text-[#00e6ff] transition-colors"
                   >
                     View Details →
@@ -366,7 +367,7 @@ export default function Dashboard() {
           <div>
             <h2 className="text-lg font-bold text-white mb-4 flex items-center">
               <AlertCircle className="w-5 h-5 mr-2 text-danger animate-pulse" />
-              Critical Events
+              Simulated Critical Events
             </h2>
             <div className="glass-card p-1">
               {alerts.length === 0 ? (

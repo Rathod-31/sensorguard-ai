@@ -13,6 +13,7 @@ from sklearn.cluster import KMeans
 from sklearn.decomposition import PCA
 from sklearn.ensemble import IsolationForest, RandomForestClassifier
 from sklearn.model_selection import train_test_split
+from sklearn.metrics import accuracy_score, recall_score, precision_score, f1_score, roc_auc_score
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBClassifier
 
@@ -32,10 +33,10 @@ SENSOR_FEATURES = [
 ]
 
 CLUSTER_NAMES = {
-    0: "Recovering Machines",
-    1: "Critical Zone",
-    2: "Healthy Fleet",
-    3: "Aging Units",
+    0: "Sensor Pattern 0",
+    1: "Sensor Pattern 1",
+    2: "Sensor Pattern 2",
+    3: "Sensor Pattern 3",
 }
 
 
@@ -127,7 +128,7 @@ def main() -> None:
 
     print("Training PCA...")
     pca = PCA(n_components=2, random_state=42)
-    pca_components = pca.fit_transform(X_test_scaled[SENSOR_FEATURES])
+    pca_components = pca.fit(X_train_smote[SENSOR_FEATURES]).transform(X_test_scaled[SENSOR_FEATURES])
     pca_df = pd.DataFrame(
         {
             "PC1": pca_components[:, 0],
@@ -146,8 +147,17 @@ def main() -> None:
     joblib.dump(pca, MODELS_DIR / "pca_model.pkl")
     joblib.dump(pca_df, MODELS_DIR / "pca_dataframe.pkl")
 
-    test_acc = (xgb.predict(X_test_scaled) == y_test.values).mean()
-    print(f"XGBoost test accuracy: {test_acc:.4f}")
+    predictions = xgb.predict(X_test_scaled)
+    probabilities = xgb.predict_proba(X_test_scaled)[:, 1]
+    print(f"Held-out rows: {len(y_test)}; positive cases: {int(y_test.sum())}")
+    for name, value in {
+        "accuracy": accuracy_score(y_test, predictions),
+        "recall": recall_score(y_test, predictions, zero_division=0),
+        "precision": precision_score(y_test, predictions, zero_division=0),
+        "f1": f1_score(y_test, predictions, zero_division=0),
+        "roc_auc": roc_auc_score(y_test, probabilities),
+    }.items():
+        print(f"XGBoost held-out {name}: {value:.4f}")
     print(f"Models saved to {MODELS_DIR}")
 
 
